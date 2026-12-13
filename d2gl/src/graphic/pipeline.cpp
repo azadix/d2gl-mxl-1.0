@@ -116,8 +116,16 @@ void Pipeline::bind(uint32_t index)
 void Pipeline::setBlendState(uint32_t index)
 {
 	static bool blend_enabled = true;
+	static bool hd_mask_disabled = false;
 
 	const auto& blends = m_attachment_blends[index];
+	const bool disable_hd_write = (!App.gl_caps.independent_blending && blends.size() > 3 && blends[3] == BlendType::Zero_One);
+	if (disable_hd_write != hd_mask_disabled) {
+		const GLboolean write = disable_hd_write ? GL_FALSE : GL_TRUE;
+		glColorMaski(3, write, write, write, write);
+		hd_mask_disabled = disable_hd_write;
+	}
+
 	if (blends[0] == BlendType::NoBlend) {
 		if (blend_enabled) {
 			glDisable(GL_BLEND);

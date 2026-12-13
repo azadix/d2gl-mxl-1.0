@@ -81,7 +81,8 @@ public:
 	inline bool isActive() { return App.hd_text.active; }
 	inline bool useInGamePass()
 	{
-		return App.game.screen == GameScreen::InGame
+		return ISGLIDE3X()
+			&& (App.game.screen == GameScreen::InGame || App.game.screen == GameScreen::Menu)
 			&& App.game.draw_stage != DrawStage::Map
 			&& App.game.draw_stage != DrawStage::Map2;
 	}

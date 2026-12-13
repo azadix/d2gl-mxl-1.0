@@ -26,15 +26,6 @@
 
 namespace d2gl::modules {
 
-// Same condition as Context::useHDTextLayer(): when the "apply graphical filter"
-// option is off the in game text goes to the HD layer, which is composited after
-// the post processing pass, so it stays sharp. With the option on it is drawn
-// into the game buffer and gets the shaders/color grading like the rest of the game.
-static bool useHdLayer()
-{
-	return ISGLIDE3X() && App.hd_text.active && !App.hd_text.apply_filters;
-}
-
 HDText::HDText()
 {
 	m_lang_id = d2::getLangId();
@@ -169,8 +160,7 @@ bool HDText::drawText(const wchar_t* str, int x, int y, uint32_t color, uint32_t
 {
 	if (!isActive() || !str)
 		return false;
-	// if (y > 700 && (x == 195 || x == 200) && (App.game.screen != GameScreen::Menu || App.game.draw_stage == DrawStage::Map))
-	if (y > 700 && ((x == 195 || x == 200) || App.game.draw_stage == DrawStage::Map) && (App.game.screen != GameScreen::Menu))
+	if (y > 700 && ((!ISGLIDE3X() && (x == 195 || x == 200)) || App.game.draw_stage == DrawStage::Map) && (App.game.screen != GameScreen::Menu))
 		return false;
 	if (App.game.draw_stage == DrawStage::UI && y == 600 && *d2::screen_shift >= SCREENPANEL_LEFT)
 		return false;
@@ -277,11 +267,11 @@ bool HDText::drawText(const wchar_t* str, int x, int y, uint32_t color, uint32_t
 			case 2: font->setOpacity(0.75f); break;
 		}
 	}
-	// In-game HD text goes through the game pass. Ground-loot names use the HD
-	// text layer (sharp, punched by later HUD). Filter/chat/UI text must flush
-	// into the game color buffer so headers and modals cover scrolled rows.
+	// Route in-game and menu HD text through the sequenced pass so per-draw
+	// occlusion (when !apply_filters) or in-order framebuffer flushes (when
+	// apply_filters) preserve exact painter's order across panels, scrolled
+	// lists, popups, and lobby overlays.
 	const bool ingame_hd = useInGamePass() && !map_text;
-	const bool loot_label = ingame_hd && modules::MotionPrediction::Instance().isGroundLootLabel(x, y);
 	if (ingame_hd)
 		App.context->toggleInGamePush(true);
 
@@ -292,7 +282,7 @@ bool HDText::drawText(const wchar_t* str, int x, int y, uint32_t color, uint32_t
 
 	if (ingame_hd) {
 		App.context->toggleInGamePush(false);
-		App.context->flushInGameHD(loot_label || useHdLayer());
+		App.context->flushInGameHD();
 	}
 
 	if (map_text) {
@@ -424,7 +414,7 @@ bool HDText::drawFramedText(const wchar_t* str, int x, int y, uint32_t color, ui
 	font->drawText(str, pos + padding, text_color, true);
 	if (ingame_hd) {
 		App.context->toggleInGamePush(false);
-		App.context->flushInGameHD(useHdLayer());
+		App.context->flushInGameHD();
 	} else if (!ground_item)
 		App.context->toggleDelayPush(false);
 
@@ -502,7 +492,7 @@ bool HDText::drawRectangledText(const wchar_t* str, int x, int y, uint32_t rect_
 
 	if (ingame_hd) {
 		App.context->toggleInGamePush(false);
-		App.context->flushInGameHD(useHdLayer());
+		App.context->flushInGameHD();
 	}
 
 	return true;
@@ -510,13 +500,14 @@ bool HDText::drawRectangledText(const wchar_t* str, int x, int y, uint32_t rect_
 
 bool HDText::drawSolidRect(int left, int top, int right, int bottom, uint32_t color, int draw_mode)
 {
-	if (App.game.screen != GameScreen::InGame || !isActive())
+	const bool in_menu = (App.game.screen == GameScreen::Menu);
+	if ((App.game.screen != GameScreen::InGame && !in_menu) || !isActive())
 		return false;
 
 	const int width = right - left;
 	const int height = bottom - top;
 
-	if (d2::is_unit_hovered) {
+	if (!in_menu && d2::is_unit_hovered) {
 		const auto unit = d2::getSelectedUnit();
 		if (unit && (unit->dwType == d2::UnitType::Player || d2::isMercUnit(unit))) {
 			if (d2::is_unit_hovered == 1) {
@@ -532,54 +523,61 @@ bool HDText::drawSolidRect(int left, int top, int right, int bottom, uint32_t co
 	//	trace("[] | %d | %d | %dx%d | %dx%d", color, draw_mode, left, top, width, height);
 	// }
 
-	if (color != 0) // skip drawing except black color
+	const bool ingame_hd = useInGamePass();
+	if (color != 0 && (in_menu || !ingame_hd || !*(bool*)(d2::esc_menu_open + 8) || draw_mode != 1)) // only defer ConfigScreen (Loot Filter) selection highlights
 		return false;
 
-	// if (draw_mode == 5 && height == 7) // median exp bar
-	//	return false;
-	if (draw_mode == 1 && width == 1024) // median esc
-		return false;
+	if (!in_menu) {
+		// if (draw_mode == 5 && height == 7) // median exp bar
+		//	return false;
+		if (!ingame_hd && draw_mode == 1 && width == 1024) // median esc
+			return false;
 
-	if (draw_mode == 1 && height == 53 && width == 124) // median skilltab
-		return false;
+		if (draw_mode == 1 && height == 53 && width == 124) // median skilltab
+			return false;
 
-	// if (draw_mode == 5 && height == 48 && width == 48) // median skill bar
-	//	return false;
-	// if (draw_mode == 5 && height == 40 && width == 428) // median waypoint buttons
-	//	return false;
-	// if (draw_mode == 5 && height == 23 && width == 146) // median interface theme arrow
-	//	return false;
-	// if (draw_mode == 2 && height == 20 && width == 45) //overhead merc
-	//	return false;
-	//
-	// if (draw_mode == 5 && height == 5 && top == 14) // hireling & summon hp
-	//	return false;
-	// if (draw_mode == 5 && height == 256 && top == 153) // median drop deposit
-	//	return false;
-	// if (width == App.game.size.x || height == App.game.size.y) // FreeRes black bars
-	//	return false;
-	//
-	// if ((*d2::screen_shift == SCREENPANEL_LEFT || *d2::screen_shift == SCREENPANEL_BOTH) && width == 320 && (height == 432 || height == 236)) // Plugy stats panel bg
-	//	return false;
-	// if (draw_mode == 5 && height == 100 && width == 400) // dungeon countdown
-	//	return false;
-	// if (draw_mode == 5 && height == 26 && width == 162) // dungeon countdown
-	//	return false;
-	// if (draw_mode == 2 && width == 24 && height <= 24) // PD2 buff timer bg
-	//	return false;
+		// if (draw_mode == 5 && height == 48 && width == 48) // median skill bar
+		//	return false;
+		// if (draw_mode == 5 && height == 40 && width == 428) // median waypoint buttons
+		//	return false;
+		// if (draw_mode == 5 && height == 23 && width == 146) // median interface theme arrow
+		//	return false;
+		// if (draw_mode == 2 && height == 20 && width == 45) //overhead merc
+		//	return false;
+		//
+		// if (draw_mode == 5 && height == 5 && top == 14) // hireling & summon hp
+		//	return false;
+		// if (draw_mode == 5 && height == 256 && top == 153) // median drop deposit
+		//	return false;
+		// if (width == App.game.size.x || height == App.game.size.y) // FreeRes black bars
+		//	return false;
+		//
+		// if ((*d2::screen_shift == SCREENPANEL_LEFT || *d2::screen_shift == SCREENPANEL_BOTH) && width == 320 && (height == 432 || height == 236)) // Plugy stats panel bg
+		//	return false;
+		// if (draw_mode == 5 && height == 100 && width == 400) // dungeon countdown
+		//	return false;
+		// if (draw_mode == 5 && height == 26 && width == 162) // dungeon countdown
+		//	return false;
+		// if (draw_mode == 2 && width == 24 && height <= 24) // PD2 buff timer bg
+		//	return false;
 
-	if (*d2::esc_menu_open && height == 30) // In-game option sliders
-		return false;
+		if (*d2::esc_menu_open && height == 30) // In-game option sliders
+			return false;
+	}
 
 	if (draw_mode == 5)
 		return false;
 
 	uint32_t bg_color = 0x000000FF;
-	switch (draw_mode) {
-		case 0: bg_color = 0x00000066; break;
-		case 1: bg_color = 0x00000099; break;
-		case 2: bg_color = 0x000000CC; break;
-		case 3: bg_color = 0x000000DD; break;
+	if (color == 0) {
+		switch (draw_mode) {
+			case 0: bg_color = 0x00000066; break;
+			case 1: bg_color = 0x00000099; break;
+			case 2: bg_color = 0x000000CC; break;
+			case 3: bg_color = 0x000000DD; break;
+		}
+	} else {
+		bg_color = App.context->getPaletteColor((uint8_t)color) | 0x80;
 	}
 	// draw_mode == 1 : NPC/Hire/Talk dialog bg & Key binding bg & option slider bg && BH settings btn/panel bg & message input bg & shrine text bg && message panel bg & message bg
 	// draw_mode == 2 : PD2 buff timer bg & stat panel popup(hit chance) bg & small button label
@@ -593,20 +591,19 @@ bool HDText::drawSolidRect(int left, int top, int right, int bottom, uint32_t co
 	m_object_bg->setSize({ (float)width, (float)height });
 	m_object_bg->setColor(bg_color, 1);
 
-	if (draw_mode == 1 && top == App.game.size.y - 103 && height == 47) { // message input bg
+	if (!in_menu && draw_mode == 1 && top == App.game.size.y - 103 && height == 47) { // message input bg
 		m_object_bg->setColor(m_border_color, 2);
 		m_object_bg->setFlags(2, 4);
 		m_object_bg->setExtra({ (float)width, (float)height });
 	} else
 		m_object_bg->setFlags(2);
 
-	const bool ingame_hd = useInGamePass();
 	if (ingame_hd)
 		App.context->toggleInGamePush(true);
 	App.context->pushObject(m_object_bg);
 	if (ingame_hd) {
 		App.context->toggleInGamePush(false);
-		App.context->flushInGameHD(false);
+		App.context->flushInGameHD();
 	}
 
 	return true;
@@ -883,15 +880,15 @@ void HDText::drawRectFrame()
 	m_object_bg->setFlags(4, 3);
 	m_object_bg->setExtra(size);
 
-	// D2Win box frames (filter rows, dialogs) must stay in the game pass so later
+	// D2Win box frames (filter rows, dialogs) must stay in the in-game pass so later
 	// panels/modals cover them. Overlay would draw every row border on top of the UI.
-	const bool ingame_hd = (App.game.screen == GameScreen::InGame && App.game.draw_stage != DrawStage::Map && App.game.draw_stage != DrawStage::Map2);
+	const bool ingame_hd = useInGamePass();
 	if (ingame_hd)
 		App.context->toggleInGamePush(true);
 	App.context->pushObject(m_object_bg);
 	if (ingame_hd) {
 		App.context->toggleInGamePush(false);
-		App.context->flushInGameHD(false);
+		App.context->flushInGameHD();
 	}
 }
 

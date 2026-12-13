@@ -95,7 +95,8 @@ void main()
 	if(v_Flags.w == 10u)
 		FragColorMask = FragColor;
 
-	FragColorHD = vec4(0.0);
+	int seq = v_TexIds.y;
+	FragColorHD = vec4(float(seq & 0xFF) / 255.0, float((seq >> 8) & 0xFF) / 255.0, 0.0, 1.0);
 }
 
 #endif

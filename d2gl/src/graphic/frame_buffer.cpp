@@ -95,8 +95,17 @@ void FrameBuffer::clearBuffer()
 		glClearColor(color[0], color[1], color[2], color[3]);
 		glClear(GL_COLOR_BUFFER_BIT);
 	} else {
+		GLboolean hd_mask[4] = { GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE };
+		const bool restore_hd_mask = !App.gl_caps.independent_blending && count > 3;
+		if (restore_hd_mask) {
+			glGetBooleani_v(GL_COLOR_WRITEMASK, 3, hd_mask);
+			if (!hd_mask[0] || !hd_mask[1] || !hd_mask[2] || !hd_mask[3])
+				glColorMaski(3, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+		}
 		for (size_t i = 0; i < count; i++)
 			glClearBufferfv(GL_COLOR, i, m_clear_colors[i].data());
+		if (restore_hd_mask && (!hd_mask[0] || !hd_mask[1] || !hd_mask[2] || !hd_mask[3]))
+			glColorMaski(3, hd_mask[0], hd_mask[1], hd_mask[2], hd_mask[3]);
 	}
 }
 

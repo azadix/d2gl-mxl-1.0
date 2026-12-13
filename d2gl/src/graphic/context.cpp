@@ -435,24 +435,20 @@ void Context::renderThread(void* context)
 					break;
 				case CommandType::DrawModInGame:
 					if (command->draw.count > 0) {
-						const bool hd_layer = useHDTextLayer() && command->index == 3;
-						if (hd_layer)
-							FrameBuffer::setDrawBuffer(3);
-						else
-							FrameBuffer::setDrawBuffers(1);
+						FrameBuffer::setDrawBuffers(1);
 						ctx->bindPipeline(ctx->m_mod_pipeline);
-						if (hd_layer) {
-							ctx->m_game_framebuffer->getTexture(3)->unbind();
-							ctx->m_mod_pipeline->setUniformVec2f("u_Scale", { 1.0f, 1.0f });
-							ctx->m_mod_pipeline->setUniform1i("u_GameResPass", 1);
+						if (cmd->m_hd_text_mask.active) {
+							ctx->m_mod_pipeline->setUniformVec4f("u_TextMask", cmd->m_hd_text_mask.metrics);
+							ctx->m_mod_pipeline->setUniform1i("u_IsMasking", cmd->m_hd_text_mask.masking);
+							cmd->m_hd_text_mask.active = false;
 						}
+						ctx->m_mod_pipeline->setUniformVec2f("u_Scale", { 1.0f, 1.0f });
+						ctx->m_mod_pipeline->setUniform1i("u_GameResPass", 1);
 						glBindBuffer(GL_ARRAY_BUFFER, ctx->m_vertex_mod_buffer);
 						VertexMod::bindingDescription();
 						glDrawElementsBaseVertex(GL_TRIANGLES, command->draw.count, GL_UNSIGNED_INT, 0, command->draw.start);
-						if (hd_layer) {
-							ctx->m_mod_pipeline->setUniform1i("u_GameResPass", 0);
-							ctx->m_mod_pipeline->setUniformVec2f("u_Scale", App.viewport.scale);
-						}
+						ctx->m_mod_pipeline->setUniform1i("u_GameResPass", 0);
+						ctx->m_mod_pipeline->setUniformVec2f("u_Scale", App.viewport.scale);
 						glBindBuffer(GL_ARRAY_BUFFER, ctx->m_vertex_buffer);
 						Vertex::bindingDescription();
 						if (ctx->m_game_framebuffer)
@@ -560,10 +556,15 @@ void Context::renderThread(void* context)
 							ctx->drawQuad(2 + App.gl_caps.compute_shader, App.fxaa.presets.selected);
 						}
 
-						if (useHDTextLayer() && cmd->m_vertex_mod_ingame_count) {
+						if (cmd->m_hd_text_layer && cmd->m_vertex_mod_ingame_count) {
 							ctx->m_game_framebuffer->getTexture(3)->bind(true);
 							glBindBuffer(GL_ARRAY_BUFFER, ctx->m_vertex_mod_buffer);
 							ctx->bindPipeline(ctx->m_mod_pipeline);
+							if (cmd->m_hd_text_mask.active) {
+								ctx->m_mod_pipeline->setUniformVec4f("u_TextMask", cmd->m_hd_text_mask.metrics);
+								ctx->m_mod_pipeline->setUniform1i("u_IsMasking", cmd->m_hd_text_mask.masking);
+								cmd->m_hd_text_mask.active = false;
+							}
 							ctx->m_mod_pipeline->setUniform1i("u_HDOcclude", 1);
 							VertexMod::bindingDescription();
 							glDrawElements(GL_TRIANGLES, cmd->m_vertex_mod_ingame_count / 4 * 6, GL_UNSIGNED_INT, 0);
@@ -640,7 +641,7 @@ void Context::onResize(glm::uvec2 w_size, glm::uvec2 g_size, uint32_t bpp)
 				{ TEXTURE_SLOT_GAME, { 0.0f, 0.0f, 0.0f, 1.0f }, { GL_LINEAR, GL_LINEAR } },
 				{ TEXTURE_SLOT_MAP, { 0.0f, 0.0f, 0.0f, 0.0f } },
 				{ TEXTURE_SLOT_MASK, { 0.0f, 0.0f, 0.0f, 0.0f }, { GL_LINEAR, GL_LINEAR }, { GL_R8, GL_RED } },
-				{ TEXTURE_SLOT_HDTEXT, { 0.0f, 0.0f, 0.0f, 0.0f }, { GL_LINEAR, GL_LINEAR } },
+				{ TEXTURE_SLOT_HDTEXT, { 0.0f, 0.0f, 0.0f, 0.0f }, { GL_NEAREST, GL_NEAREST } },
 			};
 		else
 			frambuffer_ci.attachments = { { TEXTURE_SLOT_GAME } };
@@ -815,8 +816,11 @@ void Context::beginFrame()
 
 	m_ingame_push = false;
 	m_ingame_submitted = 0;
+	m_draw_seq = 1;
+	m_hd_drawn_since_game = false;
 	m_vertices_ingame.count = 0;
 	m_vertices_ingame.ptr = m_vertices_ingame.data[m_frame_index].data();
+	m_command_buffer[m_frame_index].m_hd_text_layer = useHDTextLayer();
 
 	m_delay_push = false;
 	m_vertices_late.count = 0;
@@ -890,6 +894,12 @@ void Context::pushVertex(const GlideVertex* vertex, glm::vec2 fix, glm::ivec2 of
 	if (m_vertices.count >= MAX_VERTICES - 4)
 		flushVertices();
 
+	if (m_hd_drawn_since_game) {
+		if (m_draw_seq < 65535)
+			m_draw_seq++;
+		m_hd_drawn_since_game = false;
+	}
+
 	m_vertices.ptr->position = {
 		glm::detail::toFloat16(vertex->x - (float)offset.x),
 		glm::detail::toFloat16(vertex->y - (float)offset.y),
@@ -900,7 +910,7 @@ void Context::pushVertex(const GlideVertex* vertex, glm::vec2 fix, glm::ivec2 of
 	};
 	m_vertices.ptr->color1 = vertex->pargb;
 	m_vertices.ptr->color2 = m_vertex_params.color;
-	m_vertices.ptr->tex_ids = m_vertex_params.tex_ids;
+	m_vertices.ptr->tex_ids = { m_vertex_params.tex_ids.x, m_draw_seq };
 	m_vertices.ptr->flags = m_vertex_params.flags;
 
 	m_vertices.ptr++;
@@ -947,7 +957,12 @@ void Context::pushObject(const std::unique_ptr<Object>& object)
 		m_vertices_late.ptr += 4;
 		m_vertices_late.count += 4;
 	} else if (m_ingame_push) {
+		if (m_vertices_ingame.count + 4 > MAX_VERTICES_MOD)
+			return;
 		memcpy(m_vertices_ingame.ptr, vertices, sizeof(VertexMod) * 4);
+		for (int i = 0; i < 4; i++)
+			m_vertices_ingame.ptr[i].tex_ids.y = m_draw_seq;
+		m_hd_drawn_since_game = true;
 
 		m_vertices_ingame.ptr += 4;
 		m_vertices_ingame.count += 4;
@@ -960,14 +975,18 @@ void Context::pushObject(const std::unique_ptr<Object>& object)
 	m_frame.vertex_count += 4;
 }
 
-void Context::flushInGameHD(bool hd_layer)
+void Context::flushInGameHD()
 {
 	if (m_vertices_ingame.count <= m_ingame_submitted)
 		return;
 
+	if (m_command_buffer[m_frame_index].m_hd_text_layer) {
+		m_ingame_submitted = m_vertices_ingame.count;
+		return;
+	}
+
 	flushVertices();
-	const uint32_t attachment = (hd_layer && useHDTextLayer()) ? 3 : 0;
-	m_command_buffer[m_frame_index].drawModInGame(m_ingame_submitted, m_vertices_ingame.count - m_ingame_submitted, attachment);
+	m_command_buffer[m_frame_index].drawModInGame(m_ingame_submitted, m_vertices_ingame.count - m_ingame_submitted);
 	m_command_buffer[m_frame_index].pushCommand(CommandType::SetBlendState, m_current_blend_index);
 	m_ingame_submitted = m_vertices_ingame.count;
 	m_frame.drawcall_count++;

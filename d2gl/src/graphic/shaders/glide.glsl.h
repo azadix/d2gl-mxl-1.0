@@ -58,6 +58,7 @@
   "FragColorMask=vec4(0);"
   "if(v_Flags.w==10u)"
     "FragColorMask=FragColor;"
-  "FragColorHD=vec4(0);"
+  "int s=v_TexIds.y;"
+  "FragColorHD=vec4(float(s&255)/255.,float((s>>8)&255)/255.,0.,1.);"
 "}"
 "\n#endif"

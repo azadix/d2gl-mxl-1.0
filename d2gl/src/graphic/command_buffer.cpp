@@ -25,6 +25,7 @@ void CommandBuffer::reset()
 	m_vertex_count = 0;
 	m_vertex_mod_count = 0;
 	m_vertex_mod_ingame_count = 0;
+	m_hd_text_layer = false;
 	m_tex_update.bit = 0;
 
 	m_screen = App.game.screen;
@@ -55,12 +56,11 @@ void CommandBuffer::drawIndexed(uint32_t start, uint32_t count)
 	next();
 }
 
-void CommandBuffer::drawModInGame(uint32_t start, uint32_t count, uint32_t attachment)
+void CommandBuffer::drawModInGame(uint32_t start, uint32_t count)
 {
 	m_command->type = CommandType::DrawModInGame;
 	m_command->draw.start = start;
 	m_command->draw.count = count / 4 * 6;
-	m_command->index = attachment;
 	next();
 }
 

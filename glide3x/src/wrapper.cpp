@@ -108,6 +108,10 @@ void Wrapper::grDrawLine(const void* v1, const void* v2)
 
 void Wrapper::grDrawVertexArray(FxU32 mode, FxU32 count, void** pointers)
 {
+	const bool promote_opaque = ctx->isOpaqueConstantColor();
+	if (promote_opaque)
+		ctx->setBlendState(0);
+
 	if (mode == GR_TRIANGLE_STRIP) {
 		const auto offset = modules::MotionPrediction::Instance().getGlobalOffset();
 		for (FxU32 i = 0; i < count - 2; i += 2) {
@@ -120,13 +124,23 @@ void Wrapper::grDrawVertexArray(FxU32 mode, FxU32 count, void** pointers)
 		for (FxU32 i = 0; i < count; i++)
 			ctx->pushVertex((const GlideVertex*)pointers[i]);
 	}
+
+	if (promote_opaque)
+		ctx->setBlendState(5);
 }
 
 void Wrapper::grDrawVertexArrayContiguous(FxU32 mode, FxU32 count, void* pointers)
 {
+	const bool promote_opaque = ctx->isOpaqueConstantColor();
+	if (promote_opaque)
+		ctx->setBlendState(0);
+
 	const auto offset = modules::MotionPrediction::Instance().getGlobalOffsetPerspective();
 	for (FxU32 i = 0; i < count; i++)
 		ctx->pushVertex(&((const GlideVertex*)pointers)[i], { 0.0f, 0.0f }, offset);
+
+	if (promote_opaque)
+		ctx->setBlendState(5);
 }
 
 void Wrapper::grAlphaBlendFunction(GrAlphaBlendFnc_t rgb_df)
@@ -168,6 +182,7 @@ void Wrapper::grLoadGammaTable(FxU32 nentries, FxU32* red, FxU32* green, FxU32* 
 		return;
 
 	ctx->flushVertices();
+	ctx->setGamma(&gamma[0]);
 	ctx->getCommandBuffer()->colorUpdate(UBOType::Gamma, &gamma[0]);
 	m_gamma_hash = hash;
 }
@@ -187,6 +202,7 @@ void Wrapper::guGammaCorrectionRGB(FxFloat red, FxFloat green, FxFloat blue)
 		return;
 
 	ctx->flushVertices();
+	ctx->setGamma(&gamma[0]);
 	ctx->getCommandBuffer()->colorUpdate(UBOType::Gamma, &gamma[0]);
 	m_gamma_hash = hash;
 }
@@ -235,6 +251,7 @@ void Wrapper::grTexDownloadTable(void* data)
 		palette[i].g = (float)((pal[i] >> 8) & 0xFF) / 255;
 		palette[i].b = (float)((pal[i]) & 0xFF) / 255;
 	}
+	ctx->setPalette(pal);
 	ctx->getCommandBuffer()->colorUpdate(UBOType::Palette, &palette[0]);
 	old_hash = hash;
 }

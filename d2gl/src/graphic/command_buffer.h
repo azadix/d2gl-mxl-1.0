@@ -72,6 +72,7 @@ class CommandBuffer {
 	uint32_t m_vertex_count = 0;
 	uint32_t m_vertex_mod_count = 0;
 	uint32_t m_vertex_mod_ingame_count = 0;
+	bool m_hd_text_layer = false;
 	GameScreen m_screen = GameScreen::InGame;
 
 	bool m_resized = false;
@@ -94,7 +95,7 @@ public:
 
 	void pushCommand(CommandType type, uint32_t index = 0);
 	void drawIndexed(uint32_t start, uint32_t count);
-	void drawModInGame(uint32_t start, uint32_t count, uint32_t attachment = 0);
+	void drawModInGame(uint32_t start, uint32_t count);
 	void resize();
 
 	void colorUpdate(UBOType type, const void* data);

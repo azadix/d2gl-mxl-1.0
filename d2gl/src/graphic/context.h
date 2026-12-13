@@ -124,6 +124,8 @@ class Context {
 	bool m_delay_push = false;
 	bool m_ingame_push = false;
 	uint32_t m_ingame_submitted = 0;
+	uint16_t m_draw_seq = 1;
+	bool m_hd_drawn_since_game = false;
 	Vertices<Vertex, MAX_VERTICES, MAX_FRAME_LATENCY> m_vertices;
 	Vertices<VertexMod, MAX_VERTICES_MOD, MAX_FRAME_LATENCY> m_vertices_mod;
 	Vertices<VertexMod, MAX_VERTICES_MOD, MAX_FRAME_LATENCY> m_vertices_ingame;
@@ -156,6 +158,9 @@ class Context {
 	std::map<uint32_t, std::pair<uint32_t, BlendType>> m_blend_types;
 	uint32_t m_current_blend_index = 0;
 	bool m_blend_locked = false;
+	uint32_t m_palette[256] = { 0 };
+	uint8_t m_gamma[256][3] = { { 0 } };
+	bool m_gamma_valid = false;
 
 	glm::vec2 m_bloom_data;
 	glm::uvec2 m_bloom_tex_size = { 0, 0 };
@@ -199,7 +204,7 @@ public:
 	inline void toggleInGamePush(bool ingame) { m_ingame_push = ingame; }
 	void pushObject(const std::unique_ptr<Object>& object);
 	void appendDelayedObjects();
-	void flushInGameHD(bool hd_layer = true);
+	void flushInGameHD();
 
 	inline void setVertexColor(uint32_t color) { m_vertex_params.color = color; }
 	inline void setVertexTexShift(uint8_t shift) { m_vertex_params.tex_shift = shift; }
@@ -209,6 +214,37 @@ public:
 	inline void setVertexFlagY(uint8_t flag) { m_vertex_params.flags.y = flag; }
 	inline void setVertexFlagZ(uint8_t flag) { m_vertex_params.flags.z = flag; }
 	inline void setVertexFlagW(uint8_t flag) { m_vertex_params.flags.w = flag; }
+	inline bool isOpaqueConstantColor() const
+	{
+		return !m_blend_locked
+			&& m_current_blend_index == 3
+			&& m_vertex_params.flags.y == 1
+			&& (m_vertex_params.flags.z == 0 || (m_vertex_params.color & 0xFF) == 0xFF);
+	}
+	inline void setPalette(const uint32_t* pal)
+	{
+		for (int i = 0; i < 256; i++)
+			m_palette[i] = pal[i] << 8;
+	}
+	inline void setGamma(const glm::vec4* gamma)
+	{
+		for (int i = 0; i < 256; i++) {
+			m_gamma[i][0] = (uint8_t)std::clamp((int)std::lround(gamma[i].r * 255.0f), 0, 255);
+			m_gamma[i][1] = (uint8_t)std::clamp((int)std::lround(gamma[i].g * 255.0f), 0, 255);
+			m_gamma[i][2] = (uint8_t)std::clamp((int)std::lround(gamma[i].b * 255.0f), 0, 255);
+		}
+		m_gamma_valid = true;
+	}
+	inline uint32_t getPaletteColor(uint8_t index) const
+	{
+		const uint32_t rgb = m_palette[index];
+		if (!m_gamma_valid)
+			return rgb;
+		const uint8_t r = m_gamma[(rgb >> 24) & 0xFF][0];
+		const uint8_t g = m_gamma[(rgb >> 16) & 0xFF][1];
+		const uint8_t b = m_gamma[(rgb >> 8) & 0xFF][2];
+		return ((uint32_t)r << 24) | ((uint32_t)g << 16) | ((uint32_t)b << 8);
+	}
 
 	inline const double getFrameTime() { return m_frame.frame_time; }
 	inline const double getAvgFrameTime() { return m_frame.average_frame_time; }

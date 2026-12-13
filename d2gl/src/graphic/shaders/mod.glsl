@@ -90,11 +90,6 @@ vec3 greyscale(vec3 color, float str)
 
 void main()
 {
-	if (u_IsGlide && u_GameResPass) {
-		FragColor = vec4(1.0);
-		return;
-	}
-
 	switch(v_Flags.x) {
 		case 1u: FragColor = texture(u_CursorTexture, vec3(v_TexCoord, v_TexIds.x)) * v_Color1; break;
 		case 2u: FragColor = v_Color1; break;
@@ -115,7 +110,7 @@ void main()
 					FragColor = vec4(v_Color1.rgb, v_Color1.a * opacity * (1.0 + 0.20 * scale));
 				}
 			}
-			if (u_IsMasking && v_Flags.z == 0u) {
+			if (u_IsMasking && !u_GameResPass && v_Flags.z == 0u) {
 				if (u_TextMask.x < v_Position.x && u_TextMask.z > v_Position.x && u_TextMask.y > v_Position.y && u_TextMask.w < v_Position.y)
 					FragColor.a = 0.0;
 				else
@@ -181,8 +176,10 @@ void main()
 
 	if (u_IsGlide && u_HDOcclude) {
 		vec2 uv = (gl_FragCoord.xy - u_Viewport.xy) / u_Viewport.zw;
-		if (texture(u_HDTextTexture, uv).a < 0.05)
-			FragColor.a = 0.0;
+		vec2 occ = texture(u_HDTextTexture, uv).rg;
+		int occluder_seq = int(round(occ.r * 255.0)) + int(round(occ.g * 255.0)) * 256;
+		if (occluder_seq > v_TexIds.y)
+			discard;
 	}
 }
 
